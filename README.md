@@ -361,8 +361,9 @@ python gui.py \
 - Internal tissue classification is nearest-intensity placeholder.
 - Blind damage segmentation was validated for larger, bright-rimmed tunnel;
   2–3 mm screw track can still be confused with normal anatomy.
-- Cortical-interface output is exploratory and non-semantic; vessels, tissue
-  boundaries, specular echoes, and artifacts can be selected as candidates.
+- Cortical-interface output is exploratory and non-semantic; non-target tissue
+  interfaces, specimen/support boundaries, specular echoes, reverberation,
+  shadow edges, and speckle can be selected as candidates.
 - Continuous echographic video ingestion, frame-to-position synchronization,
   motion correction, and speed-aware reconstruction are not implemented yet.
 - Quantitative results depend on correct stage and pixel calibration.
