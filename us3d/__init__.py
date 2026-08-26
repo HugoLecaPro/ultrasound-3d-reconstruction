@@ -9,6 +9,9 @@ from .reconstruct import (
 )
 from .segment_damage import DamageSegmentationConfig, segment_damage
 from .segment_cortex import CorticalSegmentationConfig, segment_cortical_folds
+from .segment_interfaces import (
+    InterfaceSegmentationConfig, segment_interfaces, segment_interface_stack,
+)
 from . import io, view
 
 __all__ = [
@@ -16,6 +19,8 @@ __all__ = [
     "resample_isotropic", "object_volume_mm3", "reconstruct",
     "DamageSegmentationConfig", "segment_damage",
     "CorticalSegmentationConfig", "segment_cortical_folds",
+    "InterfaceSegmentationConfig", "segment_interfaces",
+    "segment_interface_stack",
     "io", "view",
 ]
 __version__ = "1.1.0"
