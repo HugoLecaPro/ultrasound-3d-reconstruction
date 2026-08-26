@@ -8,12 +8,14 @@ from .reconstruct import (
     resample_isotropic, object_volume_mm3, reconstruct,
 )
 from .segment_damage import DamageSegmentationConfig, segment_damage
+from .segment_cortex import CorticalSegmentationConfig, segment_cortical_folds
 from . import io, view
 
 __all__ = [
     "Spacing", "build_volume", "denoise", "segment",
     "resample_isotropic", "object_volume_mm3", "reconstruct",
     "DamageSegmentationConfig", "segment_damage",
+    "CorticalSegmentationConfig", "segment_cortical_folds",
     "io", "view",
 ]
 __version__ = "1.1.0"

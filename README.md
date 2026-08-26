@@ -321,6 +321,39 @@ python segment_damage.py results/real_sample/recon_intensity.nrrd \
 
 Inspect segmentation controls with `python segment_damage.py --help`.
 
+### Exploratory outer envelope and cortical-interface candidates
+
+Run the research-only cortical pipeline on a reconstructed intensity volume:
+
+```bash
+python segment_cortex.py results/real_sample/recon_intensity.nrrd \
+  --out-dir results/real_sample/cortical
+```
+
+Defaults use log-domain, spacing-aware despeckling; one connected outer
+envelope; a 2.5–8 mm inward cortical band; and strict in-plane Hessian ridge
+coherence through neighboring sweep frames. Useful tuning controls include
+`--despeckle-mm`, `--envelope-threshold`, `--cortical-depth-min-mm`,
+`--cortical-depth-max-mm`, `--fold-percentile`, and
+`--min-fold-volume-mm3`.
+
+Outputs include standalone outer-envelope and candidate masks/meshes,
+despeckled intensity, cortical-band constraint, raw fold-confidence volume,
+component labels, QC renders, and `cortical_metrics.json`. The candidates are
+non-semantic bright interfaces. Without manual anatomical labels they do not
+identify gyri or sulci and must not be interpreted as insertion-safety or
+trajectory-planning guidance.
+
+Inspect candidate components as an isolated magenta overlay in the linked GUI:
+
+```bash
+python gui.py \
+  results/real_sample/recon_intensity.nrrd \
+  results/real_sample/cortical/fold_candidates.nrrd \
+  --overlay-name "cortical candidates" \
+  --overlay-color "#e326a6"
+```
+
 ## Current limits
 
 - Virtual ultrasound is controlled image-degradation model, not calibrated
@@ -328,6 +361,8 @@ Inspect segmentation controls with `python segment_damage.py --help`.
 - Internal tissue classification is nearest-intensity placeholder.
 - Blind damage segmentation was validated for larger, bright-rimmed tunnel;
   2–3 mm screw track can still be confused with normal anatomy.
+- Cortical-interface output is exploratory and non-semantic; vessels, tissue
+  boundaries, specular echoes, and artifacts can be selected as candidates.
 - Continuous echographic video ingestion, frame-to-position synchronization,
   motion correction, and speed-aware reconstruction are not implemented yet.
 - Quantitative results depend on correct stage and pixel calibration.
