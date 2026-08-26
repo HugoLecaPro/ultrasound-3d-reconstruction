@@ -354,6 +354,27 @@ python gui.py \
   --overlay-color "#e326a6"
 ```
 
+For real B-mode frames, use the newer interface prototype before any 3D
+meshing. It separates tissue/background extraction from internal bright-line
+detection and does not use the cortical-depth band. Each input directory must
+contain ordered neighboring frames named `frame_*.png`:
+
+```bash
+python prototype_interface_windows.py /path/to/window_* \
+  --out-dir results/interface_review \
+  --high-percentile 98 \
+  --low-percentile 94 \
+  --link-gap-px 3 \
+  --min-major-extent-px 40 \
+  --min-temporal-span-frames 10 \
+  --tracking-tolerance-px 2
+```
+
+Outputs compare isolated 2D detections with features that remain connected
+through neighboring sweep frames. External tissue/water echoes are classified
+separately at component level. Parameters remain pixel/frame based until the
+video and stage positions receive independent spatial calibration.
+
 ## Current limits
 
 - Virtual ultrasound is controlled image-degradation model, not calibrated

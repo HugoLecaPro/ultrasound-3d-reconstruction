@@ -22,7 +22,17 @@ class InterfaceSegmentationConfig:
     high_percentile: float = 97.5
     low_percentile: float = 93.0
     min_component_pixels: int = 45
+    candidate_link_gap_px: int = 0
+    min_component_major_extent_px: float = 0.0
+    min_component_elongation: float = 1.0
     interior_margin_px: int = 3
+    exterior_proximity_px: int = 8
+    max_exterior_component_fraction: float = 0.60
+    temporal_sigma_frames: float = 2.0
+    temporal_spatial_tolerance_px: int = 2
+    temporal_tracking_tolerance_px: int = 0
+    min_temporal_span_frames: int = 7
+    min_temporal_component_voxels: int = 100
 
 
 @dataclass
@@ -31,6 +41,19 @@ class InterfaceSegmentationResult:
     tissue_mask: np.ndarray
     tissue_boundary: np.ndarray
     interface_response: np.ndarray
+    interface_candidates: np.ndarray
+    exterior_interface_candidates: np.ndarray
+    diagnostics: dict
+
+
+@dataclass
+class TemporalInterfaceSegmentationResult:
+    normalized: np.ndarray
+    tissue_mask: np.ndarray
+    tissue_boundary: np.ndarray
+    interface_response: np.ndarray
+    temporal_support: np.ndarray
+    coherent_response: np.ndarray
     interface_candidates: np.ndarray
     diagnostics: dict
 
@@ -153,21 +176,61 @@ def segment_interfaces(image, config=None):
         low_threshold = float(np.percentile(values, config.low_percentile))
         high = valid & (response >= high_threshold) & (response > 0)
         low = valid & (response >= low_threshold) & (response > 0)
-        labels, count = ndi.label(low, np.ones((3, 3), dtype=bool))
+        linked_low = low
+        if config.candidate_link_gap_px > 0:
+            linked_low = ndi.binary_closing(
+                low, structure=_disk(config.candidate_link_gap_px))
+        labels, count = ndi.label(linked_low, np.ones((3, 3), dtype=bool))
         touching = np.unique(labels[high])
         touching = touching[touching > 0]
-        candidates = np.isin(labels, touching)
-        sizes = np.bincount(labels.ravel())
-        accepted = [
-            int(label) for label in touching
-            if sizes[label] >= config.min_component_pixels
-        ]
-        candidates = np.isin(labels, accepted)
+        accepted = []
+        for label in touching:
+            component = (labels == label) & low
+            component_size = int(component.sum())
+            if component_size < config.min_component_pixels:
+                continue
+            points = np.argwhere(component)
+            if len(points) < 3:
+                continue
+            eigenvalues = np.sort(
+                np.linalg.eigvalsh(np.cov(points, rowvar=False)))[::-1]
+            major_extent = float(4.0 * np.sqrt(max(eigenvalues[0], 0.0)))
+            elongation = float(np.sqrt(
+                max(eigenvalues[0], 0.0) / max(eigenvalues[1], 1e-9)))
+            if (
+                major_extent < config.min_component_major_extent_px
+                or elongation < config.min_component_elongation
+            ):
+                continue
+            accepted.append(int(label))
+        candidates = np.isin(labels, accepted) & low
     else:
         high_threshold = 0.0
         low_threshold = 0.0
         candidates = np.zeros_like(tissue, dtype=bool)
         accepted = []
+
+    # The external tissue/water echo is useful for foreground extraction but
+    # is not an internal convolution interface. Classify whole 2D components
+    # by proximity to the recovered tissue boundary. A component that enters
+    # tissue remains internal when most of its length is away from the surface.
+    exterior_candidates = np.zeros_like(candidates, dtype=bool)
+    internal_candidates = candidates.copy()
+    if np.any(candidates) and config.exterior_proximity_px > 0:
+        depth = ndi.distance_transform_edt(tissue)
+        near_exterior = depth <= config.exterior_proximity_px
+        candidate_labels, candidate_count = ndi.label(
+            candidates, np.ones((3, 3), dtype=bool))
+        for label in range(1, candidate_count + 1):
+            component = candidate_labels == label
+            exterior_fraction = float(
+                np.logical_and(component, near_exterior).sum()
+                / max(int(component.sum()), 1)
+            )
+            if exterior_fraction >= config.max_exterior_component_fraction:
+                exterior_candidates |= component
+                internal_candidates[component] = False
+    candidates = internal_candidates
 
     diagnostics = {
         "foreground_threshold": foreground_threshold,
@@ -177,6 +240,7 @@ def segment_interfaces(image, config=None):
         "candidate_fraction_of_tissue": float(
             candidates.sum() / max(int(tissue.sum()), 1)),
         "candidate_component_count": len(accepted),
+        "exterior_candidate_pixels": int(exterior_candidates.sum()),
         "ridge_scales_px": [float(v) for v in config.ridge_scales_px],
         "median_selected_scale_px": float(
             np.median(selected_scale[candidates])) if np.any(candidates) else 0.0,
@@ -190,6 +254,120 @@ def segment_interfaces(image, config=None):
         tissue_mask=tissue.astype(np.uint8),
         tissue_boundary=boundary.astype(np.uint8),
         interface_response=response,
+        interface_candidates=candidates.astype(np.uint8),
+        exterior_interface_candidates=exterior_candidates.astype(np.uint8),
+        diagnostics=diagnostics,
+    )
+
+
+def segment_interface_stack(stack, config=None):
+    """Keep bright interfaces that form connected surfaces across frames.
+
+    Stack order is sweep,Y,X. Neighboring-frame connectivity tolerates gradual
+    one-pixel motion in Y/X, matching a densely sampled translated sweep. This
+    is continuity filtering, not anatomical classification.
+    """
+    config = config or InterfaceSegmentationConfig()
+    values = np.asarray(stack, dtype=np.float32)
+    if values.ndim != 3 or values.shape[0] < 3:
+        raise ValueError("stack must contain at least three 2D frames")
+
+    frame_results = [segment_interfaces(frame, config=config) for frame in values]
+    normalized = np.stack([result.normalized for result in frame_results])
+    tissue = np.stack([result.tissue_mask for result in frame_results]).astype(bool)
+    boundary = np.stack([result.tissue_boundary for result in frame_results])
+    response = np.stack([result.interface_response for result in frame_results])
+    frame_candidates = np.stack([
+        result.interface_candidates for result in frame_results
+    ]).astype(bool)
+
+    tolerance = max(int(config.temporal_spatial_tolerance_px), 0)
+    spatial_size = 2 * tolerance + 1
+    tolerant_evidence = ndi.maximum_filter(
+        frame_candidates, size=(1, spatial_size, spatial_size), mode="nearest")
+    temporal_support = ndi.gaussian_filter1d(
+        tolerant_evidence.astype(np.float32),
+        sigma=max(config.temporal_sigma_frames, 0.25),
+        axis=0, mode="nearest")
+    coherent_response = response * np.sqrt(np.clip(temporal_support, 0.0, 1.0))
+
+    # Track already-filtered 2D line candidates. Labelling the lower-threshold
+    # response directly causes unrelated speckle fragments to percolate into a
+    # giant 3D component. Dense sampling makes true interfaces connect between
+    # consecutive frames without spatial dilation.
+    tracking_tolerance = max(int(config.temporal_tracking_tolerance_px), 0)
+    tracking_evidence = frame_candidates
+    if tracking_tolerance:
+        tracking_evidence = ndi.maximum_filter(
+            tracking_evidence,
+            size=(1, 2 * tracking_tolerance + 1,
+                  2 * tracking_tolerance + 1),
+            mode="constant")
+    connectivity = ndi.generate_binary_structure(3, 2)
+    labels, component_count = ndi.label(
+        tracking_evidence, structure=connectivity)
+    boxes = ndi.find_objects(labels)
+    accepted = []
+    component_statistics = []
+    for label, box in enumerate(boxes, start=1):
+        if box is None:
+            continue
+        temporal_span = int(box[0].stop - box[0].start)
+        component_region = labels[box] == label
+        voxel_count = int(np.logical_and(
+            component_region, frame_candidates[box]).sum())
+        if (
+            temporal_span < config.min_temporal_span_frames
+            or voxel_count < config.min_temporal_component_voxels
+        ):
+            continue
+        accepted.append(label)
+        component_statistics.append({
+            "source_label": label,
+            "voxel_count": voxel_count,
+            "temporal_start_frame": int(box[0].start),
+            "temporal_stop_frame_exclusive": int(box[0].stop),
+            "temporal_span_frames": temporal_span,
+        })
+
+    candidates = np.zeros_like(frame_candidates, dtype=bool)
+    for label in accepted:
+        box = boxes[label - 1]
+        candidates[box] |= (
+            (labels[box] == label) & frame_candidates[box])
+
+    diagnostics = {
+        "frame_count": int(values.shape[0]),
+        "input_2d_candidate_component_count": int(component_count),
+        "accepted_temporal_component_count": len(accepted),
+        "rejected_temporally_incoherent_components": int(
+            component_count - len(accepted)),
+        "candidate_fraction_of_tissue": float(
+            candidates.sum() / max(int(tissue.sum()), 1)),
+        "temporal_sigma_frames": float(config.temporal_sigma_frames),
+        "temporal_spatial_tolerance_px": tolerance,
+        "temporal_tracking_tolerance_px": tracking_tolerance,
+        "min_temporal_span_frames": int(config.min_temporal_span_frames),
+        "per_frame_high_low_thresholds": [
+            [
+                float(result.diagnostics["high_response_threshold"]),
+                float(result.diagnostics["low_response_threshold"]),
+            ]
+            for result in frame_results
+        ],
+        "component_statistics": component_statistics,
+        "warning": (
+            "Temporally persistent image features only; no anatomical identity "
+            "or insertion guidance is inferred."
+        ),
+    }
+    return TemporalInterfaceSegmentationResult(
+        normalized=normalized,
+        tissue_mask=tissue.astype(np.uint8),
+        tissue_boundary=boundary.astype(np.uint8),
+        interface_response=response,
+        temporal_support=temporal_support.astype(np.float32),
+        coherent_response=coherent_response.astype(np.float32),
         interface_candidates=candidates.astype(np.uint8),
         diagnostics=diagnostics,
     )
