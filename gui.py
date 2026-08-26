@@ -8,6 +8,7 @@ surface, volume rendering, a navigable cutaway, or all three slice planes.
 Run:
     python gui.py [optional_path.nrrd]
 """
+import argparse
 import os
 import sys
 
@@ -32,7 +33,8 @@ AXES = (
 
 
 class NrrdViewer(QMainWindow):
-    def __init__(self, path=None, damage_path=None):
+    def __init__(self, path=None, damage_path=None, overlay_name="damage",
+                 overlay_color="#ff3030"):
         super().__init__()
         self.setWindowTitle("US3D linked volume viewer")
         self.resize(1700, 1000)
@@ -45,6 +47,8 @@ class NrrdViewer(QMainWindow):
         self.damage_grid = None
         self.damage_arr_zyx = None
         self.damage_path = None
+        self.overlay_name = overlay_name
+        self.overlay_color = overlay_color
         self._damage_surface_cache = None
         self.vmin = 0.0
         self.vmax = 1.0
@@ -128,7 +132,8 @@ class NrrdViewer(QMainWindow):
         self.mode = QComboBox()
         self.mode.addItems([
             "Surface", "Volume render", "Cutaway + active slice",
-            "Orthogonal opening (3 planes)", "Damage focus",
+            "Orthogonal opening (3 planes)",
+            f"{self.overlay_name.capitalize()} focus",
         ])
         self.mode.setCurrentIndex(3)
         self.mode.currentIndexChanged.connect(self.refresh_3d)
@@ -160,7 +165,8 @@ class NrrdViewer(QMainWindow):
         self.volume_density.valueChanged.connect(self.on_volume_density)
         controls.addWidget(self.volume_density_label, 5, 0, 1, 2)
         controls.addWidget(self.volume_density, 6, 0, 1, 2)
-        self.show_damage = QCheckBox("Show damage overlay (red)")
+        self.show_damage = QCheckBox(
+            f"Show {self.overlay_name} overlay")
         self.show_damage.setChecked(True)
         self.show_damage.toggled.connect(self.on_damage_visibility)
         controls.addWidget(self.show_damage, 7, 0, 1, 2)
@@ -206,7 +212,9 @@ class NrrdViewer(QMainWindow):
         self._damage_surface_cache = None
         self._camera_initialized = False
         self._slice_cameras_initialized = False
-        overlay_note = " · damage overlay" if self.damage_grid is not None else ""
+        overlay_note = (
+            f" · {self.overlay_name} overlay"
+            if self.damage_grid is not None else "")
         self.setWindowTitle(f"US3D linked volume viewer — {path}{overlay_note}")
         if self.damage_grid is not None:
             self.mode.blockSignals(True)
@@ -442,7 +450,7 @@ class NrrdViewer(QMainWindow):
             return
         if damage_visible.n_points:
             self.plotter.add_mesh(
-                damage_visible, color="#ff3030", opacity=0.85,
+                damage_visible, color=self.overlay_color, opacity=0.85,
                 lighting=False, show_scalar_bar=False)
 
     def refresh_3d(self, *_args, reset_camera=False):
@@ -491,11 +499,12 @@ class NrrdViewer(QMainWindow):
             if (damage_surface is not None and damage_surface.n_points and
                     self.show_damage.isChecked()):
                 self.plotter.add_mesh(
-                    damage_surface, color="#ff3030", opacity=1.0,
+                    damage_surface, color=self.overlay_color, opacity=1.0,
                     smooth_shading=True, specular=0.25,
                     show_scalar_bar=False)
             self.cut_label.setText(
-                "Damage focus: translucent brain + isolated damage")
+                f"{self.overlay_name.capitalize()} focus: translucent volume + "
+                f"isolated {self.overlay_name}")
 
         self.plotter.add_axes()
         self.plotter.add_mesh(self.grid.outline(), color="white", opacity=0.15)
@@ -572,7 +581,7 @@ class NrrdViewer(QMainWindow):
                 damage_visible = None
             if damage_visible is not None and damage_visible.n_points:
                 plotter.add_mesh(
-                    damage_visible, color="#ff3030", opacity=0.72,
+                    damage_visible, color=self.overlay_color, opacity=0.72,
                     lighting=False, show_scalar_bar=False)
 
         xmax = (sl.shape[1] - 1) * spacing[0]
@@ -632,10 +641,19 @@ class NrrdViewer(QMainWindow):
 
 
 def main():
-    app = QApplication(sys.argv)
-    path = sys.argv[1] if len(sys.argv) > 1 else None
-    damage_path = sys.argv[2] if len(sys.argv) > 2 else None
-    viewer = NrrdViewer(path, damage_path=damage_path)
+    parser = argparse.ArgumentParser(
+        description="Interactive NRRD viewer with optional isolated overlay")
+    parser.add_argument("volume", nargs="?", help="NRRD volume to display")
+    parser.add_argument("overlay", nargs="?", help="optional aligned binary mask")
+    parser.add_argument("--overlay-name", default="damage",
+                        help="human-readable overlay label")
+    parser.add_argument("--overlay-color", default="#ff3030",
+                        help="PyVista-compatible overlay color")
+    args = parser.parse_args()
+    app = QApplication([sys.argv[0]])
+    viewer = NrrdViewer(
+        args.volume, damage_path=args.overlay,
+        overlay_name=args.overlay_name, overlay_color=args.overlay_color)
     viewer.show()
     sys.exit(app.exec())
 
