@@ -1,0 +1,52 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/
+
+# Acquisitions and medical volumes
+*.nrrd
+*.nhdr
+*.mha
+*.mhd
+*.nii
+*.nii.gz
+*.dcm
+*.dicom
+*.tif
+*.tiff
+*.npy
+*.npz
+
+# Source and generated geometry
+*.stl
+*.obj
+*.ply
+*.vtk
+*.vtp
+
+# Images and video
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.mov
+*.mp4
+*.avi
+*.webm
+
+# Pipeline output directories
+results/
+*_results/
+*_results_*/
+poc_results/
+damage_results/
